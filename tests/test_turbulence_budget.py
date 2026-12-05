@@ -1,18 +1,20 @@
 """
-Pytest suite for postprocessing.plot_turbulence_budget.
+Pytest suite for the postprocessing energy-budget pipeline.
 
 Run with:
 
     python -m pytest -q
 
 The tests deliberately use a tiny grid (N = 16) so the whole suite finishes in
-a few seconds. They check three kinds of behaviour:
+a few seconds. They check four kinds of behaviour:
 
 1. Input validation - the function must fail loudly on malformed fields.
 2. Exact identities that hold for *any* periodic input, e.g. the domain average
    of a spectral divergence is zero, and zero viscosity means zero dissipation.
 3. Physics of a real (short) Taylor-Green DNS run: energy decays monotonically,
    dissipation is positive, and the global budget closes to solver tolerance.
+4. Contract of the split API: driving the individual functions in the documented
+   order must give exactly what the one-call ``plot_turbulence_budget`` gives.
 """
 
 import matplotlib
@@ -22,7 +24,19 @@ matplotlib.use("Agg")  # headless: never open windows during tests
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
-from postprocessing import plot_turbulence_budget  # noqa: E402
+from postprocessing import (  # noqa: E402
+    calculate_dissipation,
+    calculate_energy_budget,
+    calculate_kinetic_energy,
+    calculate_kinetic_energy_history,
+    calculate_production,
+    calculate_transport,
+    calculate_velocity_gradients,
+    filter_velocity,
+    plot_budget_panels,
+    plot_turbulence_budget,
+    preprocess_data,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -124,7 +138,7 @@ def run_mini_dns(N=16, nu=1 / 50, t_end=5.0, dt=0.05, snap_every=5):
 @pytest.fixture(autouse=True)
 def _close_figures():
     """
-    Each call to plot_turbulence_budget creates three figures that stay open
+    Each call to plot_turbulence_budget creates six figures that stay open
     until the caller closes them (intentional: they are returned so they can be
     saved or restyled). Close them between tests so matplotlib's figure
     registry does not grow across the suite.
@@ -172,7 +186,15 @@ def test_returns_documented_keys(frozen_field):
     for key in expected - {"times", "figures"}:
         assert results[key].shape == (5,), key
 
-    assert set(results["figures"]) == {"budget", "closure", "terms"}
+    # The four-panel overview plus the five single-purpose figures.
+    assert set(results["figures"]) == {
+        "budget",
+        "production",
+        "transport",
+        "dissipation",
+        "closure",
+        "terms",
+    }
     assert fig is results["figures"]["budget"]
     assert axes.shape == (2, 2)
 
@@ -421,7 +443,14 @@ def test_save_prefix_writes_all_figures(frozen_field, tmp_path):
         save_prefix=str(tmp_path / "fig_"),
     )
 
-    for name in ("budget", "closure", "terms"):
+    for name in (
+        "budget",
+        "closure",
+        "terms",
+        "production",
+        "transport",
+        "dissipation",
+    ):
         path = tmp_path / f"fig_{name}.png"
         assert path.exists(), name
         assert path.stat().st_size > 5_000, f"{name} looks empty"
@@ -446,8 +475,183 @@ def test_no_figures_left_open():
     plt.close("all")
     plot_turbulence_budget(velocity=u0, nu=1e-3, dt=1.0, show=False)
 
-    # Three figures are created and intentionally kept alive via results["figures"].
-    assert len(plt.get_fignums()) == 3
+    # Six figures are created and intentionally kept alive via results["figures"].
+    assert len(plt.get_fignums()) == 6
 
     plt.close("all")
     assert len(plt.get_fignums()) == 0
+
+
+# ---------------------------------------------------------------------------
+# 6. The split pipeline must agree with the one-call front end
+# ---------------------------------------------------------------------------
+
+
+def run_pipeline(velocity, nu, times, **kwargs):
+    """Drive the documented call order by hand and return the time histories."""
+
+    velocity, times, operators = preprocess_data(
+        velocity=velocity, times=times, **kwargs
+    )
+
+    kinetic_energy = calculate_kinetic_energy_history(velocity, operators, times)
+    production, _, _ = calculate_production(times, show=False)
+    transport_mean, transport_rms, _, _ = calculate_transport(
+        velocity, nu, operators, times, show=False
+    )
+    dissipation, _, _ = calculate_dissipation(
+        velocity, nu, operators, times, show=False
+    )
+    cumulative_dissipation, energy_budget_residual = calculate_energy_budget(
+        kinetic_energy, dissipation, times
+    )
+
+    return {
+        "times": times,
+        "KE": kinetic_energy,
+        "production": production,
+        "transport_mean": transport_mean,
+        "transport_rms": transport_rms,
+        "dissipation": dissipation,
+        "cumulative_dissipation": cumulative_dissipation,
+        "energy_budget_residual": energy_budget_residual,
+    }
+
+
+def test_step_by_step_matches_one_call(frozen_field):
+    """Documenting an order is only honest if that order is the real one."""
+    velocity, times = frozen_field
+    nu = 1e-3
+
+    manual = run_pipeline(velocity, nu, times)
+    wrapper, _, _ = plot_turbulence_budget(
+        velocity=velocity, nu=nu, times=times, show=False
+    )
+
+    for key, value in manual.items():
+        np.testing.assert_array_equal(wrapper[key], value, err_msg=key)
+
+
+def test_kinetic_energy_history_is_the_mean_of_the_local_field(frozen_field):
+    """calculate_kinetic_energy returns a field; the history is its mean."""
+    velocity, times = frozen_field
+
+    _, _, operators = preprocess_data(velocity=velocity, times=times)
+    history = calculate_kinetic_energy_history(velocity, operators, times)
+
+    assert history.shape == (len(times),)
+    for n in range(len(times)):
+        filtered, _ = filter_velocity(velocity[n], operators)
+        local = calculate_kinetic_energy(filtered)
+        assert local.shape == velocity.shape[2:]
+        np.testing.assert_allclose(history[n], np.mean(local), rtol=1e-14)
+
+
+def test_energy_budget_rejects_the_local_field(frozen_field):
+    """The classic misuse: passing (nx, ny, nz) instead of the (nt,) history."""
+    velocity, times = frozen_field
+
+    _, _, operators = preprocess_data(velocity=velocity, times=times)
+    local = calculate_kinetic_energy(filter_velocity(velocity[0], operators)[0])
+
+    with pytest.raises(ValueError, match=r"\(nt,\)"):
+        calculate_energy_budget(local, np.zeros(len(times)), times)
+
+    with pytest.raises(ValueError, match="same length|all have shape"):
+        calculate_energy_budget(np.zeros(len(times)), np.zeros(len(times) - 1), times)
+
+
+def test_velocity_gradients_match_the_analytical_taylor_green_field():
+    """Spectral derivatives of the TGV initial condition are exact."""
+    N = 16
+    u0 = taylor_green_ic(N)
+
+    velocity, _, operators = preprocess_data(
+        velocity=u0[np.newaxis, ...], dt=1.0, domain_lengths=(2 * np.pi,) * 3
+    )
+    filtered, velocity_hat = filter_velocity(velocity[0], operators)
+    gradients = calculate_velocity_gradients(velocity_hat, operators)
+
+    assert gradients.shape == (3, 3, N, N, N)
+
+    x = np.arange(N) * 2 * np.pi / N
+    X, Y, Z = np.meshgrid(x, x, x, indexing="ij")
+
+    np.testing.assert_allclose(
+        gradients[0, 0], np.cos(X) * np.cos(Y) * np.cos(Z), atol=1e-12
+    )
+    np.testing.assert_allclose(
+        gradients[0, 1], -np.sin(X) * np.sin(Y) * np.cos(Z), atol=1e-12
+    )
+    np.testing.assert_allclose(
+        gradients[0, 2], -np.sin(X) * np.cos(Y) * np.sin(Z), atol=1e-12
+    )
+    np.testing.assert_allclose(
+        gradients[1, 0], np.sin(X) * np.sin(Y) * np.cos(Z), atol=1e-12
+    )
+
+    # Incompressibility: the trace of the velocity gradient is the divergence.
+    divergence = gradients[0, 0] + gradients[1, 1] + gradients[2, 2]
+    np.testing.assert_allclose(divergence, 0.0, atol=1e-12)
+
+
+def test_filter_velocity_round_trips_and_truncates():
+    """With dealias=False the filter is a no-op; with it, energy is removed."""
+    rng = np.random.default_rng(3)
+    snapshot = rng.normal(size=(3, 24, 24, 24))
+
+    _, _, kept = preprocess_data(
+        velocity=snapshot[np.newaxis, ...], dt=1.0, dealias=False
+    )
+    filtered, filtered_hat = filter_velocity(snapshot, kept)
+    np.testing.assert_allclose(filtered, snapshot, atol=1e-12)
+    assert kept["mask"].all()
+
+    _, _, cut = preprocess_data(
+        velocity=snapshot[np.newaxis, ...], dt=1.0, dealias=True
+    )
+    filtered_cut, filtered_hat_cut = filter_velocity(snapshot, cut)
+
+    assert not cut["mask"].all()
+    assert np.any(filtered_hat_cut == 0.0)
+    assert np.sum(filtered_cut**2) < np.sum(snapshot**2)
+    # The two return values must describe the same filtered field.
+    import scipy.fft as sfft
+
+    round_tripped = sfft.irfftn(filtered_hat_cut, s=cut["shape"], axes=(-3, -2, -1))
+    np.testing.assert_allclose(filtered_cut, round_tripped, atol=1e-14)
+
+
+def test_plot_budget_panels_is_the_returned_figure(frozen_field):
+    """The split plot helper reproduces the returned fig/axes contract."""
+    velocity, times = frozen_field
+
+    results, fig, axes = plot_turbulence_budget(
+        velocity=velocity, nu=1e-3, times=times, show=False
+    )
+    fig_manual, axes_manual = plot_budget_panels(
+        times,
+        results["production"],
+        results["transport_mean"],
+        results["transport_rms"],
+        results["dissipation"],
+        results["KE"],
+        results["cumulative_dissipation"],
+        grid_shape=(8, 8, 8),
+        show=False,
+    )
+
+    assert axes.shape == (2, 2)
+    assert axes_manual.shape == (2, 2)
+    assert axes_manual[0, 0].get_title() == "Turbulent Kinetic Energy Production"
+    assert axes_manual[1, 1].get_title() == "Global Energy Budget"
+
+    # The production panel is scaled to the dissipation, not to its own zeros.
+    bottom, top = axes_manual[0, 0].get_ylim()
+    assert top > 0 and bottom < 0
+    np.testing.assert_allclose(top, results["transport_rms"].max(), rtol=1e-12)
+
+    from matplotlib.text import Text
+
+    texts = [t.get_text() for t in fig_manual.findobj(Text)]
+    assert any("Grid: 8 × 8 × 8" in t for t in texts)
