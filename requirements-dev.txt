@@ -13,6 +13,16 @@ notebook>=7.0
 # Tests
 pytest>=8.0
 
+# Documentation (see .github/workflows/docs.yml). Build locally with:
+#
+#     sphinx-build -b html -W --keep-going docs docs/_build/html
+#     python -m http.server --directory docs/_build/html 8000
+#
+# sphinx.ext.autodoc imports the project, so requirements.txt must be installed
+# too - the first line of this file pulls it in.
+sphinx>=8.0
+furo>=2024.1
+
 # Repository hygiene hooks (see .pre-commit-config.yaml):
 #   - nbstripout: keeps committed notebooks free of embedded outputs, which is
 #     what stopped this project's demo notebook from growing to ~27 MB
