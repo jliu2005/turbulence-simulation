@@ -240,9 +240,9 @@ from postprocessing import plot_turbulence_budget
 # A velocity field with shape (nt, 3, nx, ny, nz), components ordered [u, v, w].
 # Get one by running the DNS in Turb_Dissipation_simulation.ipynb, or from your
 # own solver as long as the grid is uniform and triply periodic.
-velocity = ...          # float32 or float64, shape (nt, 3, nx, ny, nz)
-times = ...             # shape (nt,) in seconds, strictly increasing
-nu = 1 / 400            # kinematic viscosity
+velocity = ...  # float32 or float64, shape (nt, 3, nx, ny, nz)
+times = ...  # shape (nt,) in seconds, strictly increasing
+nu = 1 / 400  # kinematic viscosity
 domain_lengths = (2 * np.pi, 2 * np.pi, 2 * np.pi)
 
 results, fig, axes = plot_turbulence_budget(
