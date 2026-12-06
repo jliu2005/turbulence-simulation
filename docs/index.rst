@@ -20,6 +20,12 @@ API Documentation
 .. automodule:: src.ns2d_walls
    :members: Wall, NavierStokes2DWalls
 
+Creating a 2D solver
+~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: src.solver2d
+   :members: make_solver_2d
+
 3D Navier-Stokes Solver
 ~~~~~~~~~~~~~~~~~~~~~~~
 
