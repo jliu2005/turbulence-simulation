@@ -21,3 +21,11 @@ API Documentation
    :members:
    :undoc-members:
    :show-inheritance:
+
+Turbulent Kinetic Energy Budget
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: postprocessing.turbulence_budget
+   :members:
+   :undoc-members:
+   :show-inheritance:
