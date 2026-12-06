@@ -20,38 +20,26 @@ class NavierStokes3D:
         self.N, self.L, self.nu = N, L, nu
 
         x = np.arange(N) * L / N
-        self.X, self.Y, self.Z = np.meshgrid(
-            x, x, x, indexing="ij"
-        )
+        self.X, self.Y, self.Z = np.meshgrid(x, x, x, indexing="ij")
 
         k = 2 * np.pi * np.fft.fftfreq(N, d=L / N)
         kz = 2 * np.pi * np.fft.rfftfreq(N, d=L / N)
 
-        self.KX, self.KY, self.KZ = np.meshgrid(
-            k, k, kz, indexing="ij"
-        )
+        self.KX, self.KY, self.KZ = np.meshgrid(k, k, kz, indexing="ij")
         self.Kvec = np.array([self.KX, self.KY, self.KZ])
         self.K2 = np.sum(self.Kvec**2, axis=0)
 
         self.K2inv = np.zeros_like(self.K2)
-        np.divide(
-            1.0, self.K2, out=self.K2inv, where=self.K2 > 0
-        )
+        np.divide(1.0, self.K2, out=self.K2inv, where=self.K2 > 0)
 
         # Filter integer Fourier modes independently of domain length.
         m = np.rint(np.fft.fftfreq(N) * N)
         mz = np.rint(np.fft.rfftfreq(N) * N)
         mx, my, mz = np.meshgrid(m, m, mz, indexing="ij")
 
-        self.mask = (
-            (np.abs(mx) < N / 3)
-            & (np.abs(my) < N / 3)
-            & (np.abs(mz) < N / 3)
-        )
+        self.mask = (np.abs(mx) < N / 3) & (np.abs(my) < N / 3) & (np.abs(mz) < N / 3)
 
-        self.u_hat = np.zeros(
-            (3, N, N, N // 2 + 1), dtype=complex
-        )
+        self.u_hat = np.zeros((3, N, N, N // 2 + 1), dtype=complex)
 
     def fft3(self, field):
         """Transform the three spatial axes to Fourier space."""
@@ -75,25 +63,16 @@ class NavierStokes3D:
         velocity = np.asarray(velocity)
 
         if velocity.shape != (3, self.N, self.N, self.N):
-            raise ValueError(
-                "Initial velocity must have shape (3, N, N, N)"
-            )
+            raise ValueError("Initial velocity must have shape (3, N, N, N)")
 
-        if not np.isrealobj(velocity) or not np.all(
-            np.isfinite(velocity)
-        ):
+        if not np.isrealobj(velocity) or not np.all(np.isfinite(velocity)):
             raise ValueError("Initial velocity must be real and finite")
 
-        self.u_hat = self.project(
-            self.fft3(velocity.astype(float)) * self.mask
-        )
+        self.u_hat = self.project(self.fft3(velocity.astype(float)) * self.mask)
 
     def set_taylor_green(self):
         """Initialize the classical three-dimensional Taylor-Green vortex."""
-        x, y, z = (
-            2 * np.pi / self.L * a
-            for a in (self.X, self.Y, self.Z)
-        )
+        x, y, z = (2 * np.pi / self.L * a for a in (self.X, self.Y, self.Z))
 
         velocity = np.array(
             [
@@ -120,9 +99,7 @@ class NavierStokes3D:
         u = self.ifft3(u_hat)
         omega = self.ifft3(self.curl_hat(u_hat))
 
-        cross = np.cross(
-            u, omega, axisa=0, axisb=0, axisc=0
-        )
+        cross = np.cross(u, omega, axisa=0, axisb=0, axisc=0)
 
         return self.project(self.fft3(cross) * self.mask)
 
@@ -139,9 +116,7 @@ class NavierStokes3D:
         k1 = self.rhs(u_hat)
         k2 = self.rhs(u_hat + dt * k1)
 
-        self.u_hat = self.project(
-            (u_hat + 0.5 * dt * (k1 + k2)) * self.mask
-        )
+        self.u_hat = self.project((u_hat + 0.5 * dt * (k1 + k2)) * self.mask)
 
     def velocity(self):
         """Return the velocity field with shape (3, N, N, N)."""
@@ -153,6 +128,4 @@ class NavierStokes3D:
 
     def kinetic_energy(self):
         """Return the domain-averaged kinetic energy per unit mass."""
-        return 0.5 * np.mean(
-            np.sum(self.velocity() ** 2, axis=0)
-        )
+        return 0.5 * np.mean(np.sum(self.velocity() ** 2, axis=0))
