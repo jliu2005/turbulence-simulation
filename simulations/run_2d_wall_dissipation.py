@@ -1,4 +1,4 @@
-"""Compare viscous losses in the top sixteenth of the vortex collision box."""
+"""Compare viscous losses in three strips along the upper wall of the collision box."""
 
 import argparse
 from pathlib import Path
@@ -7,29 +7,45 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import cumulative_trapezoid, trapezoid
 
-from simulations.run_2d_wall_collision import closest_approach, core_paths, sampled_runs
+from simulations.run_2d_wall_collision import (
+    StepDiagnostics,
+    closest_approach,
+    core_paths,
+    sampled_runs,
+)
+
+STRIP_FRACTIONS = (1 / 32, 1 / 16, 1 / 8)
+REFERENCE_COLUMN = 1 + STRIP_FRACTIONS.index(1 / 16)
 
 
-def dissipation_rates(density, h):
-    """Integrate nodal dissipation over the whole square and its top strip."""
+def dissipation_rates(density, h, strip_fractions=(1 / 16,)):
+    """Return the whole-box rate followed by the rate for each top strip."""
     intervals = density.shape[1] - 1
-    if intervals % 16:
-        raise ValueError("The strip boundary must coincide with a grid node")
-    # Integrate in x first, then in y, with half weight at each region boundary.
     profile = trapezoid(density, dx=h, axis=0)
-    strip = profile[-(intervals // 16 + 1) :]
-    return trapezoid(profile, dx=h), trapezoid(strip, dx=h)
+    rates = [trapezoid(profile, dx=h)]
+    for fraction in strip_fractions:
+        width = intervals * fraction
+        if not (0 < fraction <= 1 and width == round(width)):
+            raise ValueError("Choose a positive, grid-aligned strip within the box")
+        strip = profile[-(int(width) + 1) :]
+        rates.append(trapezoid(strip, dx=h))
+    return rates
 
 
 def compare(n):
+    """Sample both walls and all three strips in a single paired run."""
     times, rates, energies = [], [], []
-    for t, free, rigid in sampled_runs(n):
+    diagnostics = StepDiagnostics()
+    for t, free, rigid in sampled_runs(n, diagnostics):
         times.append(t)
         rates.append(
-            [dissipation_rates(s.dissipation_density(), s.h) for s in (free, rigid)]
+            [
+                dissipation_rates(s.dissipation_density(), s.h, STRIP_FRACTIONS)
+                for s in (free, rigid)
+            ]
         )
         energies.append([s.kinetic_energy() for s in (free, rigid)])
-    return np.array(times), np.array(rates), np.array(energies)
+    return np.array(times), np.array(rates), np.array(energies), diagnostics
 
 
 def main():
@@ -40,11 +56,19 @@ def main():
     fig.subplots_adjust(left=0.065, right=0.98, bottom=0.27, top=0.77, wspace=0.34)
     handles = []
     for n in (129, 193):
-        t, rates, energies = compare(n)
+        t, rates, energies, diag = compare(n)
+        print(
+            f"{n}² peak CFL: free slip {diag.free_cfl:.6f}, no slip {diag.rigid_cfl:.6f}, "
+            f"extra steps {diag.extra_steps}"
+        )
         for i, (name, color) in enumerate(
             (("Free slip", "#126987"), ("No slip", "#b04729"))
         ):
-            total, strip = rates[:, i, :].T
+            total = rates[:, i, 0]
+            strip = rates[:, i, REFERENCE_COLUMN]
+            shares = trapezoid(rates[:, i, 1:], x=t, axis=0) / trapezoid(total, x=t)
+            for width, share in zip(STRIP_FRACTIONS, shares):
+                print(f"{name}, {n}², L/{round(1 / width)}: strip/total={share:.2%}")
             total_loss = trapezoid(total, x=t)
             strip_loss = cumulative_trapezoid(strip, x=t, initial=0)
             fraction = 100 * strip / total

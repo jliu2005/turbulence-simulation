@@ -216,9 +216,18 @@ python -m simulations.run_2d_wall_collision
 
 The driver requires FFmpeg with the H.264 encoder `libx264` on your PATH. It uses 193 nodes per side and kinematic viscosity 0.001. Both panels use the same time step, output times, and signed-vorticity scale. The view shows the upper part of the box. Red and blue show opposite senses of rotation, and the color scale saturates at ±75 to make the weaker vorticity near the wall visible. To repeat the experiment on another grid, use `--nodes 129 --output-dir results/walls-129`. [Side-by-side collision movie](figures/walls/vortex_wall_collision.mp4)
 
-Run `python -m simulations.run_2d_wall_dissipation` to compare viscous energy loss on the 129² and 193² grids. The driver integrates the strain-based dissipation density over the full box and over its top sixteenth, using trapezoidal weights at both edges of the strip. Both grids sample the same physical region every 0.01 time units.
+Run `python -m simulations.run_2d_wall_dissipation` to compare viscous energy loss on the 129² and 193² grids. The driver integrates the strain-based dissipation density over the full box and three strips along the upper wall. It uses trapezoidal weights at both edges of each strip and samples every 0.01 time units. The table gives each strip’s share of whole-box dissipation accumulated through time 1.20.
 
-On the 193² grid, the no-slip strip dissipates 17.46% of the initial kinetic energy by time 1.20, compared with 13.20% for free slip. The no-slip rate peaks earlier and higher. After about time 0.78, the free-slip strip dissipates energy faster. The 129² grid gives cumulative losses of 17.30% and 13.18%, respectively. [Near-wall dissipation comparison](figures/walls/vortex_wall_dissipation.png)
+| Grid | Upper wall | Peak advective CFL | L/32 | L/16 | L/8 |
+|---|---|---:|---:|---:|---:|
+| 129² | Free slip | 0.422537 | 10.07% | 18.06% | 26.40% |
+| 129² | No slip | 0.422537 | 16.03% | 21.52% | 29.60% |
+| 193² | Free slip | 0.436461 | 9.95% | 17.98% | 26.38% |
+| 193² | No slip | 0.436461 | 15.95% | 21.51% | 29.72% |
+
+Both wall conditions stayed below the 0.45 advective CFL target at every step on both grids. Neither run needed a shorter step. No slip increased the near-wall share at every width tested. The difference was largest in the narrowest strip, about 6 percentage points on both grids.
+
+For the reference width L/16 on the 193² grid, the no-slip strip dissipates 17.46% of the initial kinetic energy by time 1.20, compared with 13.20% for free slip. The no-slip rate peaks earlier and higher. After about time 0.78, the free-slip strip dissipates energy faster. The 129² grid gives cumulative losses of 17.30% and 13.18%, respectively. [Near-wall dissipation comparison](figures/walls/vortex_wall_dissipation.png)
 
 ### 3D simulation and energy-budget analysis
 
