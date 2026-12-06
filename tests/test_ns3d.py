@@ -61,8 +61,9 @@ def test_invalid_input():
     solver = NavierStokes3D(N=8)
     with pytest.raises(ValueError):
         solver.set_initial_velocity(np.zeros((8, 8, 8)))
-    with pytest.raises(ValueError):
-        solver.step(dt=0)
+    for dt in (0.0, -0.01, np.nan, np.inf):
+        with pytest.raises(ValueError):
+            solver.step(dt=dt)
     with pytest.raises(ValueError):
         NavierStokes3D(N=7)
     with pytest.raises(ValueError):
