@@ -92,7 +92,46 @@ class NavierStokes2DWalls:
         self._area_weights = np.outer(weights, weights) / (N - 1) ** 2
 
     def set_initial_vorticity(self, omega):
-        """Initialize the interior from an (N,N) field. Walls supply edge data."""
+        """Set the interior vorticity from a field on the full grid.
+
+        Parameters
+        ----------
+        omega : array_like
+            Finite, real vorticity values of shape (N, N), indexed by x
+            first and y second. The solver copies the interior. It checks
+            the edge values but computes wall vorticity from the wall
+            conditions when needed.
+
+        Returns
+        -------
+        None
+            Updates the solver in place.
+
+        Raises
+        ------
+        ValueError
+            If the shape differs from (N, N), the array is complex, or a
+            value is nonfinite or a string cannot be converted to a float.
+        TypeError
+            If an element has a type that cannot be converted to a float.
+        OverflowError
+            If an integer is too large to convert to a float.
+
+        Examples
+        --------
+        Set a patch of unit vorticity at the center of a stationary cavity.
+
+        >>> import numpy as np
+        >>> from src.ns2d_walls import NavierStokes2DWalls
+        >>> solver = NavierStokes2DWalls(N=9)
+        >>> omega = np.zeros((9, 9))
+        >>> omega[3:6, 3:6] = 1.0
+        >>> solver.set_initial_vorticity(omega)
+        >>> solver.step(0.001)
+        >>> u, v = solver.velocity()
+        >>> u.shape, v.shape
+        ((9, 9), (9, 9))
+        """
         field = np.asarray(omega)
         if field.shape != (self.N, self.N) or not np.isrealobj(field):
             raise ValueError("Initial vorticity must be a real array with shape (N, N)")
@@ -139,7 +178,18 @@ class NavierStokes2DWalls:
         return self._wall_vorticity(self._interior, self.streamfunction())
 
     def velocity(self):
-        """Return (u,v) on all nodes, including tangential wall velocities."""
+        """Compute both velocity components on the full grid.
+
+        The normal velocity is zero on every wall. On a no-slip wall the
+        tangential component equals the prescribed wall speed away from the
+        corners. Both components are zero at the corners.
+
+        Returns
+        -------
+        u, v : ndarray
+            Velocity in the x and y directions, respectively. Each array
+            has shape (N, N), with axis 0 along x and axis 1 along y.
+        """
         psi = self.streamfunction()
         psi_x, u = np.gradient(psi, self.h, edge_order=2)
         v = -psi_x
@@ -171,7 +221,28 @@ class NavierStokes2DWalls:
         return -u * omega_x - v * omega_y + self.nu * laplacian
 
     def step(self, dt):
-        """Take one RK4 step. Choose dt for advective and viscous stability."""
+        """Advance the interior vorticity by one fourth-order Runge-Kutta step.
+
+        Parameters
+        ----------
+        dt : float
+            Positive, finite time increment. Choose a step small enough for
+            both advection and viscous diffusion on the current grid. The
+            solver does not estimate a stability limit.
+
+        Returns
+        -------
+        None
+            Replaces the stored interior vorticity after a successful step.
+
+        Raises
+        ------
+        ValueError
+            If ``dt`` is not a finite, positive real scalar.
+        FloatingPointError
+            If the update contains a nonfinite value. The previous
+            vorticity field is preserved.
+        """
         if not _finite_scalar(dt) or dt <= 0:
             raise ValueError("dt must be finite and positive")
         w = self._interior
