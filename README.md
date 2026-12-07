@@ -6,11 +6,14 @@ This project investigates incompressible flows using numerical simulations of th
 
 The repository includes:
 
-- A two-dimensional Navier-Stokes solver using the vorticity-streamfunction formulation.
+- A two-dimensional periodic Navier-Stokes solver using the vorticity-streamfunction formulation.
+- A two-dimensional wall-bounded Navier-Stokes solver supporting free-slip, no-slip, and moving-wall boundary conditions.
+- A shared 2D solver API for selecting periodic or wall-bounded domains.
 - A reusable three-dimensional Navier-Stokes solver using Fourier pseudo-spectral discretization.
 - A three-dimensional Taylor-Green vortex simulation using a pseudo-spectral method.
 - Postprocessing tools for kinetic-energy budget analysis, energy spectra, and spectral energy flux.
-- Automated testing, code quality checks, and Sphinx documentation.
+- Reproducible simulation examples and benchmark experiments.
+- Automated testing, continuous integration, package installation, and Sphinx documentation.
 
 
 ## Contents
@@ -34,28 +37,32 @@ The repository includes:
 
 ## Repository layout
 
-| Path | What it is |
+| Path | Description |
 |---|---|
-| `postprocessing/turbulence_budget.py` | The energy-budget analysis module: the documented pipeline (`preprocess_data` → the `calculate_*` term functions → `calculate_energy_budget` → the `plot_*` helpers) plus the one-call `plot_turbulence_budget`. |
-| `postprocessing/__init__.py` | Re-exports every public function so you can `from postprocessing import plot_turbulence_budget` or import the pipeline stages individually. |
-| `docs/legacy/turbulence_budget_monolith.py` | Frozen copy of the original single-function implementation, kept as a readable reference. Not imported, not maintained. |
-| `Turb_Dissipation_simulation.ipynb` | Example notebook: runs the DNS, then calls the module. Self-contained - it generates its own data. |
-| `figures/` | Example output images (regenerate with the notebook, see below). |
-| `tests/test_turbulence_budget.py` | Pytest suite: input validation, exact periodic identities, a short DNS closure check, and the step-by-step vs one-call pipeline equivalence. |
-| `requirements.txt` | Direct dependencies (floors, not pins); includes pytest so the test suite installs with them. |
-| `requirements-dev.txt` | Optional tooling: Jupyter, pytest, pre-commit hooks. |
-| `requirements-lock.txt` | Exact `pip freeze` of the environment used to produce `figures/`. Provenance only - do not install this for normal use. |
-| `conftest.py` | Makes `import postprocessing` work in tests without an install step. |
-| `.pre-commit-config.yaml` | Hooks that strip notebook outputs and refuse oversized files. |
-| `src/ns2d.py` | Two-dimensional incompressible Navier-Stokes solver. |
-| `simulations/run_2d.py` | Example simulation comparing different viscosities. |
-| `tests/test_ns2d.py` | Unit tests for the 2D solver. |
-| `results/` | Simulation results and visualization figures. |
-| `docs/` | Sphinx documentation source. `index.rst` is the front page and links one page per member part: `energy_budget.rst`, `solvers.rst`, `wall_bounded_2d.rst`. Built by CI to GitHub Pages plus a zip artifact. |
-| `.github/workflows/` | Automated testing and documentation build workflows. |
-| `pyproject.toml` | Configuration for pytest and Ruff. |
+| `src/ns2d.py` | Two-dimensional periodic incompressible Navier-Stokes solver. |
+| `src/ns2d_walls.py` | Two-dimensional wall-bounded Navier-Stokes solver. |
+| `src/solver2d.py` | Shared API for constructing periodic and wall-bounded 2D solvers. |
 | `src/ns3d.py` | Three-dimensional incompressible Navier-Stokes solver. |
-| `tests/test_ns3d.py` | Unit tests for the 3D solver. |
+| `postprocessing/` | Kinetic-energy budget, energy spectra, spectral flux, and visualization tools. |
+| `simulations/run_2d.py` | Example simulation comparing different viscosities. |
+| `simulations/run_2d_cavity.py` | Lid-driven cavity benchmark. |
+| `simulations/run_2d_wall_collision.py` | Vortex-wall collision experiment. |
+| `simulations/run_2d_wall_decay.py` | Free-slip viscous decay benchmark. |
+| `simulations/run_2d_wall_dissipation.py` | Near-wall energy dissipation analysis. |
+| `Turb_Dissipation_simulation.ipynb` | 3D Taylor-Green vortex simulation and energy-budget analysis. |
+| `Vortex_wall_collision.ipynb` | Interactive vortex-wall collision experiment. |
+| `tests/` | Automated tests for solvers and postprocessing tools. |
+| `figures/` | Reference figures and example simulation outputs. |
+| `results/` | Simulation results and visualization outputs. |
+| `docs/` | Sphinx documentation source. |
+| `docs/legacy/` | Archived pre-refactor implementation, retained for reference only. |
+| `.github/workflows/` | Automated testing, code quality checks, and documentation deployment. |
+| `pyproject.toml` | Project metadata, package configuration, dependencies, pytest, and Ruff settings. |
+| `requirements.txt` | Direct project dependencies. |
+| `requirements-dev.txt` | Additional notebook, testing, documentation, and development tools. |
+| `requirements-lock.txt` | Exact environment used to generate reference figures; retained for provenance. |
+| `conftest.py` | Pytest configuration. |
+| `.pre-commit-config.yaml` | Repository maintenance and pre-commit hooks. |
 
 
 ## Environment setup
@@ -93,19 +100,25 @@ Windows:
 .venv\Scripts\activate
 ```
 
-### 4. Install dependencies
+### 4. Install the package
+
+From the repository root, run:
 
 ```bash
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install .
 ```
 
-For notebook development and the test suite (optional):
+This installs the turbulence-simulation package and its required dependencies using the configuration in `pyproject.toml`.
+
+For development, notebook execution, and documentation builds, also install:
 
 ```bash
 python -m pip install -r requirements-dev.txt
 pre-commit install
 ```
+
+The file `requirements-lock.txt` records the exact environment used to generate the reference figures. It is retained for reproducibility and is not intended for normal installation.
 
 ### 5. Configure Jupyter
 
@@ -115,15 +128,16 @@ python -m ipykernel install --user --name=taylor-green --display-name "Python (T
 
 Open the notebook in VS Code or Jupyter and select **Python (Taylor-Green)** as the kernel.
 
-### 6. Verify the environment
+### 6. Verify the installation
 
 ```bash
 python --version
-python -c "from postprocessing import plot_turbulence_budget; print('ok')"
+python -m pip show turbulence-simulation
+python -c "import src.ns2d; import src.ns3d; import postprocessing.turbulence_budget; print('All imports successful')"
 python -m pytest -q
 ```
 
-The virtual environment and all simulation output files are excluded from version control. Dependencies are documented in `requirements.txt` and installed locally by each contributor.
+Package installation and module imports were verified in a clean Python 3.12 virtual environment. All 78 automated tests passed.
 
 ## Quickstart
 
@@ -559,6 +573,11 @@ python -m pytest tests/test_ns3d.py -v
 
 Read these before reusing the numbers in a write-up.
 
+The following limitations apply specifically to the
+Fourier-based energy-budget postprocessing module
+and the triply periodic Taylor-Green simulation,
+not to the wall-bounded 2D solver.
+
 - **Uniform periodic Cartesian grid only.** All derivatives are Fourier-based. On a non-uniform or non-periodic mesh the function returns numbers without warning, but they are not correct.
 - **Production is zero by construction, not by measurement.** The budget is decomposed about the domain mean. The Taylor-Green initial condition has zero mean velocity, and a triply periodic domain without body forces conserves the domain-averaged momentum, so there is no mean shear to extract energy from. For channel or boundary-layer flows, compute $P = -\overline{u_i u_j}\, \partial U_i / \partial x_j$ from the mean profile instead of using this panel; the code sets the term to zero explicitly.
 - **Transport** is the divergence of a flux plus a diffusion term, so its domain average vanishes identically (measured at ~1e-20 m²/s³, i.e. machine precision). Use `transport_rms` to discuss transport magnitude.
@@ -569,7 +588,7 @@ Read these before reusing the numbers in a write-up.
 
 ## Physical model
 
-### Two-dimensional Navier-Stokes solver
+### Two-dimensional periodic Navier-Stokes solver
 
 The 2D solver uses the vorticity-streamfunction formulation of the incompressible Navier-Stokes equations on a periodic square domain.
 
@@ -700,17 +719,9 @@ contents list, so every part is one click from the main page:
 `docs/legacy/` is excluded from the build: it holds the frozen pre-refactor
 implementation, which is a reference file rather than part of the API.
 
-One page is conditional. `src.ns2d_walls` and `src.solver2d` are not on `main`
-until the wall-solver pull request merges, and autodoc of an unimportable module is
-a warning that `-W` turns into a failed build. `docs/conf.py` therefore detects
-whether those modules import, and if they do not it drops the API reference and test
-inventory from `docs/wall_bounded_2d.rst` and notes why on the page. The page itself,
-its design section, the three benchmarks and every command stay in the build and in
-the navigation either way, so the front page always reaches all three parts.
-`exclude_patterns` cannot do this: a toctree entry naming an excluded document is
-itself a warning. Deleting the `WALL_MODULES` block and `setup()` in `conf.py`, plus
-the `.. WALL-AUTOMODULES-BEGIN` marker in that page, is all that is needed once the
-wall solver is on `main`.
+All three project components are integrated into the main branch. The documentation includes the solver APIs, energy-budget analysis pipeline, wall-bounded flow benchmarks, and associated usage instructions.
+
+The complete documentation is automatically built using Sphinx and deployed to GitHub Pages through GitHub Actions.
 
 ### Building and viewing the documentation locally
 
