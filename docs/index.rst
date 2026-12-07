@@ -30,7 +30,10 @@ Project members
    * - `A. Negron <https://github.com/alexnegron>`__ (alexnegron)
      - 2D flow with impermeable straight walls, and the benchmarks that verify
        it
-     - :mod:`src.ns2d_walls`, :mod:`src.solver2d`
+     - :mod:`src.ns2d_walls`, :mod:`src.solver2d`.
+       :meth:`~src.ns2d_walls.NavierStokes2DWalls.set_initial_vorticity`,
+       :meth:`~src.ns2d_walls.NavierStokes2DWalls.step`,
+       :meth:`~src.ns2d_walls.NavierStokes2DWalls.velocity`
 
 How the parts fit together
 --------------------------
