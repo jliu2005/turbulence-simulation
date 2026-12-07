@@ -36,11 +36,12 @@ The repository includes:
 
 | Path | What it is |
 |---|---|
-| `postprocessing/turbulence_budget.py` | The energy-budget analysis module (`plot_turbulence_budget`). |
-| `postprocessing/__init__.py` | Re-exports the public function so you can `from postprocessing import plot_turbulence_budget`. |
+| `postprocessing/turbulence_budget.py` | The energy-budget analysis module: the documented pipeline (`preprocess_data` → the `calculate_*` term functions → `calculate_energy_budget` → the `plot_*` helpers) plus the one-call `plot_turbulence_budget`. |
+| `postprocessing/__init__.py` | Re-exports every public function so you can `from postprocessing import plot_turbulence_budget` or import the pipeline stages individually. |
+| `docs/legacy/turbulence_budget_monolith.py` | Frozen copy of the original single-function implementation, kept as a readable reference. Not imported, not maintained. |
 | `Turb_Dissipation_simulation.ipynb` | Example notebook: runs the DNS, then calls the module. Self-contained - it generates its own data. |
 | `figures/` | Example output images (regenerate with the notebook, see below). |
-| `tests/test_turbulence_budget.py` | Pytest suite: input validation, exact periodic identities, and a short DNS closure check. |
+| `tests/test_turbulence_budget.py` | Pytest suite: input validation, exact periodic identities, a short DNS closure check, and the step-by-step vs one-call pipeline equivalence. |
 | `requirements.txt` | Direct dependencies (floors, not pins); includes pytest so the test suite installs with them. |
 | `requirements-dev.txt` | Optional tooling: Jupyter, pytest, pre-commit hooks. |
 | `requirements-lock.txt` | Exact `pip freeze` of the environment used to produce `figures/`. Provenance only - do not install this for normal use. |
@@ -50,7 +51,7 @@ The repository includes:
 | `simulations/run_2d.py` | Example simulation comparing different viscosities. |
 | `tests/test_ns2d.py` | Unit tests for the 2D solver. |
 | `results/` | Simulation results and visualization figures. |
-| `docs/` | Sphinx documentation source files. |
+| `docs/` | Sphinx documentation source. `index.rst` is the front page and links one page per member part: `energy_budget.rst`, `solvers.rst`, `wall_bounded_2d.rst`. Built by CI to GitHub Pages plus a zip artifact. |
 | `.github/workflows/` | Automated testing and documentation build workflows. |
 | `pyproject.toml` | Configuration for pytest and Ruff. |
 | `src/ns3d.py` | Three-dimensional incompressible Navier-Stokes solver. |
@@ -260,6 +261,58 @@ print(results["KE"][0], results["dissipation"].max())
 
 If you would rather not store the snapshots in memory, note that `velocity` is indexed along axis 0 only, so a memory-mapped or lazily generated array of the same shape also works.
 
+The same analysis stage by stage, which is what `plot_turbulence_budget` does internally. Use this when you want an intermediate field - the velocity gradients, say - instead of only the time series:
+
+```python
+from postprocessing import (
+    preprocess_data,
+    filter_velocity,
+    calculate_velocity_gradients,
+    calculate_kinetic_energy_history,
+    calculate_dissipation,
+    calculate_transport,
+    calculate_production,
+    calculate_energy_budget,
+    plot_budget_panels,
+)
+
+velocity, times, operators = preprocess_data(
+    velocity=velocity, times=times, domain_lengths=domain_lengths
+)
+
+# One snapshot, fully resolved: filtered field, its nine gradients, its K field.
+u_filtered, u_hat = filter_velocity(velocity[0], operators)
+gradients = calculate_velocity_gradients(u_hat, operators)  # d u_i / d x_j
+
+# The budget terms, each plotted by its own function.
+kinetic_energy = calculate_kinetic_energy_history(velocity, operators, times)
+production, _, _ = calculate_production(times, show=False)
+transport_mean, transport_rms, _, _ = calculate_transport(
+    velocity, nu, operators, times, show=False
+)
+dissipation, _, _ = calculate_dissipation(velocity, nu, operators, times, show=False)
+
+cumulative_dissipation, residual = calculate_energy_budget(
+    kinetic_energy, dissipation, times
+)
+fig, axes = plot_budget_panels(
+    times,
+    production,
+    transport_mean,
+    transport_rms,
+    dissipation,
+    kinetic_energy,
+    cumulative_dissipation,
+    grid_shape=operators["shape"],
+    show=False,
+)
+```
+
+This reproduces `results` exactly - the test suite asserts the two paths agree
+bit-for-bit - at the cost of passing `operators` around and filtering each
+snapshot once per term. `show=False` keeps the term functions quiet so only the
+figure you asked for is displayed.
+
 ### Standalone 3D Navier-Stokes solver
 
 The 3D solver is available as an independent Python module.
@@ -290,6 +343,53 @@ small time step for numerical stability.
 
 ## Postprocessing API
 
+### The pipeline, stage by stage
+
+`plot_turbulence_budget` is a thin front end over the functions below, and each
+of them is importable so you can drive the analysis yourself. The order matters
+in one place only: everything consumes the `operators` dict built by
+`preprocess_data`, and the closure step consumes the time series produced by the
+term functions.
+
+1. **`preprocess_data(velocity, dt | times, ...)`** - once, up front. Validates
+   the field, normalises it to `(nt, 3, nx, ny, nz)` and builds the spectral
+   `operators` (wavenumbers, `1/k^2`, the 2/3 mask, the grid shape).
+2. **Per snapshot** - `filter_velocity(velocity[n], operators)` returns
+   `(u_filtered, u_hat)`; feed `u_hat` to
+   `calculate_velocity_gradients` and `u_filtered` to `calculate_kinetic_energy`.
+   Differentiate the spectrum that came out of `filter_velocity`, or the field
+   and its derivatives describe different flows.
+3. **Budget terms** - independent of one another, any order:
+   `calculate_production(times)`, `calculate_dissipation(...)`,
+   `calculate_transport(...)` and `calculate_kinetic_energy_history(...)`. Each
+   loops over every snapshot and returns its own plot as well as its history.
+4. **Global closure** - `calculate_energy_budget(kinetic_energy, dissipation,
+   times)`, then `plot_budget_panels` / `plot_energy_closure` /
+   `plot_combined_terms`. Pass the **domain-mean** kinetic energy with shape
+   `(nt,)`, which is what `calculate_kinetic_energy_history` returns - not the
+   local `(nx, ny, nz)` field from `calculate_kinetic_energy`.
+5. **`plot_turbulence_budget(...)`** - does 1-4 in exactly that order.
+
+| Function | Needs | Returns |
+|---|---|---|
+| `preprocess_data` | raw field + `dt` or `times` | `(velocity, times, operators)` |
+| `filter_velocity` | one snapshot, `operators` | `(u_filtered, u_hat)` |
+| `calculate_velocity_gradients` | `u_hat`, `operators` | `d u_i / d x_j`, shape `(3, 3, nx, ny, nz)` |
+| `calculate_kinetic_energy` | a velocity field | local `K`, component axis summed away |
+| `calculate_kinetic_energy_history` | field, `operators` | domain-mean `K` per snapshot, `(nt,)` |
+| `calculate_production` | `times` | zeros `(nt,)`, plus its figure |
+| `calculate_dissipation` | field, `nu`, `operators`, `times` | `epsilon` `(nt,)`, plus its figure |
+| `calculate_transport` | field, `nu`, `operators`, `times` | `(transport_mean, transport_rms)`, plus its figure |
+| `calculate_energy_budget` | the histories from the two rows above | cumulative dissipation, closure residual |
+| `plot_budget_panels` | the histories | the 2x2 overview figure |
+| `plot_energy_closure` | energy and residual | the two-panel closure figure |
+| `plot_combined_terms` | production, `T_rms`, `epsilon` | the magnitude-comparison figure |
+| `plot_turbulence_budget` | raw field + `nu` + `dt`/`times` | `results`, `fig`, `axes` |
+
+Every function's docstring states the shapes, units and assumptions;
+`docs/` renders them, and `docs/legacy/turbulence_budget_monolith.py` keeps the
+original single-function version side-by-side for reference.
+
 ### `plot_turbulence_budget(...)`
 
 ```python
@@ -317,8 +417,8 @@ results, fig, axes = plot_turbulence_budget(
 | `domain_lengths` | `tuple` | `(2π, 2π, 2π)` | Physical domain size `(Lx, Ly, Lz)`, m. Assumes a uniform periodic Cartesian grid. |
 | `component_axis` | `int` | `1` | Axis holding the three velocity components. |
 | `dealias` | `bool` | `True` | Apply the 2/3-rule spectral filter to the velocity and to all nonlinear products. |
-| `show` | `bool` | `True` | Call `plt.show()`. Set `False` in scripts and tests. |
-| `save_prefix` | `str` | `None` | Write `<prefix>budget.png`, `<prefix>closure.png`, `<prefix>terms.png` at 150 dpi. |
+| `show` | `bool` | `True` | Call `plt.show()`. Each term figure is displayed by its own function, so `show=True` displays once per figure rather than once in total; set `False` in scripts and tests. |
+| `save_prefix` | `str` | `None` | Write `<prefix>budget.png`, `<prefix>closure.png`, `<prefix>terms.png`, `<prefix>production.png`, `<prefix>transport.png` and `<prefix>dissipation.png` at 150 dpi. |
 
 #### Returns
 
@@ -334,7 +434,7 @@ results, fig, axes = plot_turbulence_budget(
 | `dissipation` | $\epsilon = 2 \nu S_{ij} S_{ij}$ | m²/s³ |
 | `cumulative_dissipation` | Trapezoidal time integral of $\epsilon$ | m²/s² |
 | `energy_budget_residual` | $KE + \int \epsilon\,dt - KE(0)$, i.e. the closure error | m²/s² |
-| `figures` | Dict of the three matplotlib figures: `budget`, `closure`, `terms` | - |
+| `figures` | Dict of the six matplotlib figures: `budget`, `closure`, `terms`, `production`, `transport`, `dissipation` | - |
 
 `fig` and `axes` are the four-panel budget figure and its axes, for further styling.
 
@@ -387,6 +487,11 @@ Dissipation peaks near $t = 7$ as the vortex breakdown completes, and the sum of
 
 ![Production, transport and dissipation](figures/demo_terms.png)
 
+`SAVE_FIG_PREFIX` also writes `demo_production.png`, `demo_transport.png` and
+`demo_dissipation.png`: the same three series drawn one figure each, which is
+what the individual `calculate_*` functions return. They are not committed
+because they repeat panels already shown above.
+
 Reference values from that run:
 
 | Quantity | Value |
@@ -422,7 +527,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The suite covers input validation, identities that hold exactly on a periodic domain (zero mean transport, zero viscosity implies zero dissipation), the `component_axis` and `dt`/`times` code paths, figure handling, and the energy closure of a short `N = 16` DNS run. It uses small grids so the whole thing runs in a few seconds.
+The suite covers input validation, identities that hold exactly on a periodic domain (zero mean transport, zero viscosity implies zero dissipation), the `component_axis` and `dt`/`times` code paths, figure handling, the energy closure of a short `N = 16` DNS run, and the documented call order: driving `preprocess_data` and the `calculate_*` functions by hand must reproduce `plot_turbulence_budget` bit-for-bit, and the spectral gradients are checked against the analytical Taylor-Green derivatives. It uses small grids so the whole thing runs in a few seconds.
 
 The 2D Navier-Stokes solver is tested for:
 
@@ -559,7 +664,7 @@ GitHub Actions automatically performs:
 - Linting checks using Ruff.
 - Formatting checks using Ruff.
 - Unit tests using pytest.
-- Documentation builds using Sphinx.
+- Documentation builds using Sphinx, published to GitHub Pages from `main` and also uploaded as a zip artifact on every run.
 
 To run code quality checks locally:
 
@@ -577,11 +682,66 @@ ruff format .
 
 ## Documentation
 
-The project uses Sphinx to generate documentation from source files and Python docstrings.
+The project uses [Sphinx](https://www.sphinx-doc.org/) with the
+[furo](https://pradyunsg.me/furo/) theme to generate HTML documentation from the
+source files in `docs/` and the docstrings in the code.
 
-Documentation source files are located in `docs/`.
+**Published site:** <https://jliu2005.github.io/turbulence-simulation/>
 
-The generated HTML documentation is available as an artifact from the Build Documentation workflow in GitHub Actions.
+The front page, `docs/index.rst`, lists all three members' parts in a table and a
+contents list, so every part is one click from the main page:
+
+| Page | Author | Contents |
+|---|---|---|
+| `docs/energy_budget.rst` | E. Maier | Kinetic-energy budget: input contract, the pipeline in call order, the equations, the `results` dictionary, closure diagnostics, and the `postprocessing.turbulence_budget` API. |
+| `docs/solvers.rst` | J. Liu | The 2D vorticity-streamfunction solver and the 3D velocity-pressure solver, their grid conventions, and their drivers. |
+| `docs/wall_bounded_2d.rst` | A. Negron | The walled-square solver, the shared `make_solver_2d` constructor, and the decay, cavity and collision benchmarks. |
+
+`docs/legacy/` is excluded from the build: it holds the frozen pre-refactor
+implementation, which is a reference file rather than part of the API.
+
+One page is conditional. `src.ns2d_walls` and `src.solver2d` are not on `main`
+until the wall-solver pull request merges, and autodoc of an unimportable module is
+a warning that `-W` turns into a failed build. `docs/conf.py` therefore detects
+whether those modules import, and if they do not it drops the API reference and test
+inventory from `docs/wall_bounded_2d.rst` and notes why on the page. The page itself,
+its design section, the three benchmarks and every command stay in the build and in
+the navigation either way, so the front page always reaches all three parts.
+`exclude_patterns` cannot do this: a toctree entry naming an excluded document is
+itself a warning. Deleting the `WALL_MODULES` block and `setup()` in `conf.py`, plus
+the `.. WALL-AUTOMODULES-BEGIN` marker in that page, is all that is needed once the
+wall solver is on `main`.
+
+### Building and viewing the documentation locally
+
+```bash
+python -m pip install -r requirements-dev.txt   # installs sphinx and furo
+sphinx-build -b html -W --keep-going docs docs/_build/html
+python -m http.server --directory docs/_build/html 8000
+```
+
+Then open <http://localhost:8000>. `sphinx.ext.autodoc` *imports* the modules it
+documents, so `requirements.txt` has to be installed as well - which
+`requirements-dev.txt` already does for you.
+
+`-W` turns every warning into an error, which is what the workflow uses: a
+malformed table or a broken include fails the build instead of silently dropping
+content from a page. `--keep-going` still builds everything else, so you see all
+problems at once. Delete `docs/_build/` if a page seems to show stale content.
+
+### Publishing
+
+`.github/workflows/docs.yml` builds the HTML on every push and pull request and
+uploads it two ways: as the `sphinx-documentation` artifact on the run page, and
+to GitHub Pages when the change lands on `main`. Pages source must be set to
+**GitHub Actions** once in the repository settings (Settings → Pages); until then
+the deploy job reports "Pages is not enabled" while the build stays green and the
+artifact remains available.
+
+The workflow also writes `.nojekyll` into the build output. That is not optional:
+Sphinx emits `_static/` and `_sources/`, and Jekyll silently ignores
+underscore-prefixed directories, so without that file the published site loads
+with no CSS or search index.
 
 ## Contributing
 

@@ -1,43 +1,63 @@
 Turbulence Simulation
 =====================
 
-Simulating turbulent flows and mapping out their energy transfer
+Simulating turbulent flows and mapping out their energy transfer.
 
-API Documentation
------------------
+This is the documentation for the APC 524 final project. The three members each
+built one part of the pipeline; every part is reachable from the table and the
+contents list below. Source code, notebooks and figures live in the
+`repository <https://github.com/jliu2005/turbulence-simulation>`_.
 
-2D Navier-Stokes Solver
-~~~~~~~~~~~~~~~~~~~~~~~
+Project members
+---------------
 
-.. automodule:: src.ns2d
-   :members:
-   :undoc-members:
-   :show-inheritance:
+.. list-table::
+   :header-rows: 1
+   :widths: 22 45 33
 
-2D wall-bounded solver
-~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: src.ns2d_walls
-   :members: Wall, NavierStokes2DWalls
+   * - Member
+     - First part
+     - Documented modules
+   * - `E. Maier <https://github.com/em1708>`__ (em1708)
+     - Kinetic-energy budget of a 3D Taylor-Green flow, and the post-processing
+       pipeline that measures it
+     - :mod:`postprocessing.turbulence_budget`
+   * - `J. Liu <https://github.com/jliu2005>`__ (jliu2005)
+     - The 2D and 3D incompressible Navier-Stokes solvers that produce the
+       velocity fields
+     - :mod:`src.ns2d`, :mod:`src.ns3d`
+   * - `A. Negron <https://github.com/alexnegron>`__ (alexnegron)
+     - 2D flow with impermeable straight walls, and the benchmarks that verify
+       it
+     - :mod:`src.ns2d_walls`, :mod:`src.solver2d`
 
-Creating a 2D solver
-~~~~~~~~~~~~~~~~~~~~
+How the parts fit together
+--------------------------
 
-.. automodule:: src.solver2d
-   :members: make_solver_2d
+``src.ns2d`` / ``src.ns3d`` integrate a flow on a periodic grid,
+``src.ns2d_walls`` / ``src.solver2d`` add solid boundaries to the 2D case, and
+``postprocessing.turbulence_budget`` takes the output of either and turns the
+saved velocity field into the resolved kinetic-energy budget: production,
+transport, dissipation, and a global closure check that says how much of the
+energy balance the numerics can actually account for.
 
-3D Navier-Stokes Solver
-~~~~~~~~~~~~~~~~~~~~~~~
+A worked end-to-end example - DNS followed by the budget - is in
+`Turb_Dissipation_simulation.ipynb
+<https://github.com/jliu2005/turbulence-simulation/blob/main/Turb_Dissipation_simulation.ipynb>`_.
 
-.. automodule:: src.ns3d
-   :members:
-   :undoc-members:
-   :show-inheritance:
+.. toctree::
+   :caption: Project members
+   :maxdepth: 2
+   :numbered:
 
-Turbulent Kinetic Energy Budget
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   energy_budget
+   solvers
+   wall_bounded_2d
 
-.. automodule:: postprocessing.turbulence_budget
-   :members:
-   :undoc-members:
-   :show-inheritance:
+Indices
+-------
+
+* :ref:`genindex` - every documented function, class and module
+* :ref:`modindex` - the Python module index
+* :ref:`search` - full-text search
