@@ -6,6 +6,25 @@ class NavierStokes2D:
 
     Uses vorticity-streamfunction formulation, Fourier derivatives,
     2/3 dealiasing, and classical RK4. Mean velocity is fixed to zero.
+
+    Parameters
+    ----------
+    N : int, optional
+        Number of grid points in each spatial direction.
+        Must be an even integer greater than or equal to 8.
+        Default is 64.
+    L : float, optional
+        Side length of the periodic square domain.
+        Must be positive. Default is 2 * pi.
+    nu : float, optional
+        Kinematic viscosity. Must be nonnegative.
+        Default is 0.01.
+
+    Raises
+    ------
+    ValueError
+        If N is less than 8 or odd, L is nonpositive,
+        or nu is negative.
     """
 
     def __init__(self, N=64, L=2 * np.pi, nu=0.01):
@@ -69,6 +88,30 @@ class NavierStokes2D:
         self.omega_hat[0, 0] = 0.0
 
     def velocity_from_hat(self, omega_hat):
+        """
+        Recover the velocity field from Fourier-space vorticity.
+
+        Solve the streamfunction Poisson equation in Fourier space
+        and compute the velocity components using spectral derivatives.
+
+        Parameters
+        ----------
+        omega_hat : numpy.ndarray
+            Complex Fourier coefficients of the vorticity field,
+            with shape (N, N).
+
+        Returns
+        -------
+        u : numpy.ndarray
+            Horizontal velocity component in physical space.
+        v : numpy.ndarray
+            Vertical velocity component in physical space.
+
+        Notes
+        -----
+        Both velocity components have shape (N, N).
+        The mean velocity is fixed to zero.
+        """
         # omega = -laplacian(psi), so psi_hat = omega_hat / |k|^2
         psi_hat = omega_hat / self.K2_safe
         u = np.fft.ifft2(1j * self.KY * psi_hat).real
@@ -76,9 +119,33 @@ class NavierStokes2D:
         return u, v
 
     def velocity(self):
+        """
+        Return the current velocity field in physical space.
+
+        Recover the velocity components from the solver's current
+        Fourier-space vorticity field.
+
+        Returns
+        -------
+        u : numpy.ndarray
+            Horizontal velocity component with shape (N, N).
+        v : numpy.ndarray
+            Vertical velocity component with shape (N, N).
+        """
         return self.velocity_from_hat(self.omega_hat)
 
     def vorticity(self):
+        """
+        Return the current vorticity field in physical space.
+
+        Apply the inverse Fourier transform to the solver's
+        current spectral vorticity field.
+
+        Returns
+        -------
+        numpy.ndarray
+            Real-valued vorticity field with shape (N, N).
+        """
         return np.fft.ifft2(self.omega_hat).real
 
     def rhs(self, omega_hat):
@@ -183,5 +250,16 @@ class NavierStokes2D:
         self.omega_hat[0, 0] = 0.0
 
     def kinetic_energy(self):
+        """
+        Compute the spatially averaged kinetic energy per unit mass.
+
+        The kinetic energy is calculated as one half of the
+        spatial mean of the squared velocity magnitude.
+
+        Returns
+        -------
+        numpy.floating
+            Spatially averaged kinetic energy of the current flow.
+        """
         u, v = self.velocity()
         return 0.5 * np.mean(u * u + v * v)
