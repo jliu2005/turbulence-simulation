@@ -102,8 +102,6 @@ grid gives 17.30% and 13.18%, so the ordering is not a grid artefact.
 
 → ``figures/walls/vortex_wall_dissipation.png``
 
-.. WALL-AUTOMODULES-BEGIN
-
 API reference
 -------------
 
