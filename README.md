@@ -24,6 +24,7 @@ The repository includes:
 - [Postprocessing API](#postprocessing-api)
 - [Example notebook](#example-notebook)
 - [Example figures](#example-figures)
+- [Report figures](#report-figures)
 - [Large data files](#large-data-files)
 - [Running the tests](#running-the-tests)
 - [Numerical assumptions and limitations](#numerical-assumptions-and-limitations)
@@ -49,6 +50,7 @@ The repository includes:
 | `simulations/run_2d_wall_collision.py` | Vortex-wall collision experiment. |
 | `simulations/run_2d_wall_decay.py` | Free-slip viscous decay benchmark. |
 | `simulations/run_2d_wall_dissipation.py` | Near-wall energy dissipation analysis. |
+| `simulations/make_report_figures.py` | One-command regeneration of every report figure, across all group simulations. |
 | `Turb_Dissipation_simulation.ipynb` | 3D Taylor-Green vortex simulation and energy-budget analysis. |
 | `Vortex_wall_collision.ipynb` | Interactive vortex-wall collision experiment. |
 | `tests/` | Automated tests for solvers and postprocessing tools. |
@@ -549,6 +551,34 @@ Reference values from that run:
 | Mean signed transport | 6e-20 m²/s³ (i.e. zero, as required on a periodic domain) |
 | Max energy closure error | 2.6e-05 m²/s², about 2e-04 of the initial energy |
 | DNS wall time | ~19 s for 1500 steps on a laptop CPU, plus ~4 s of post-processing |
+
+## Report figures
+
+Every figure the group cites in the report can be regenerated with one command, from the repository root:
+
+```bash
+python -m simulations.make_report_figures          # all cases, about a minute
+python -m simulations.make_report_figures --list   # show the cases and their owners
+```
+
+[`simulations/make_report_figures.py`](simulations/make_report_figures.py) drives all five distinct flow simulations and collects their postprocessing graphs into `figures/report/`, alongside a generated `manifest.md` that maps each file to its simulation, owner, and runtime.
+
+| Case id | Simulation | Owner | Figures |
+|---|---|---|---|
+| `taylor-green-3d` | 3D Taylor-Green vortex DNS and kinetic-energy budget | E. Maier | `taylor_green_*.png` (6 panels) |
+| `periodic-2d` | 2D periodic turbulence at three viscosities | J. Liu | `viscosity_comparison.png` |
+| `cavity` | Lid-driven cavity at Re = 100, validated against Ghia et al. | A. Negron | `cavity_profiles.png` |
+| `wall-decay` | Free-slip viscous decay against the exact solution | A. Negron | `free_slip_decay.png` |
+| `wall-dissipation` | Vortex-dipole wall collision: near-wall dissipation and whole-box budget | A. Negron | `vortex_wall_dissipation.png`, `vortex_wall_energy_budget.png` |
+
+How it behaves:
+
+- Each case runs as an isolated, headless subprocess, so one failing simulation cannot stop the others. The script exits nonzero only if a case failed, and every figure or skip is reported in the manifest with the reason.
+- The 3D case analyses the local `taylor_green_dns.npz` snapshots when that file exists — reproducing the committed reference figures exactly — and otherwise runs the quick `N = 32` DNS on the fly. Force a choice with `--taylor-green {npz,quick,full}`.
+- Animations are opt-in: `--movies` adds the cavity and decay GIFs and the collision MP4 (the latter requires `ffmpeg` on PATH; without it the case is reported as skipped).
+- `--only <case-id,case-id>` reruns a subset; `--verbose` streams each simulation's console output.
+
+`figures/report/` is generated output and git-ignored. Copy the specific figures you cite into `figures/` (or reference the versions already committed there) rather than committing the staging directory.
 
 ## Large data files
 

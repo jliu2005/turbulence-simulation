@@ -49,6 +49,16 @@ A worked end-to-end example - DNS followed by the budget - is in
 `Turb_Dissipation_simulation.ipynb
 <https://github.com/jliu2005/turbulence-simulation/blob/main/Turb_Dissipation_simulation.ipynb>`_.
 
+Reproducing the report figures
+------------------------------
+
+``python -m simulations.make_report_figures`` runs every flow simulation in
+the project - the 3D Taylor-Green budget, the periodic 2D cases, the cavity
+and decay benchmarks, and the dipole wall collision - and collects the
+resulting graphs and a per-case manifest into ``figures/report/``. The case
+list, owners, and command-line options are documented in the `README
+<https://github.com/jliu2005/turbulence-simulation#report-figures>`_.
+
 .. toctree::
    :caption: Project members
    :maxdepth: 2

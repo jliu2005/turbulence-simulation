@@ -253,3 +253,7 @@ data/
 # Local scratch / generated artifacts
 *.ipynb.bak
 tmp/
+
+# Staging directory written by simulations.make_report_figures; regenerate
+# on demand instead of committing duplicated figures.
+figures/report/
