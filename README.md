@@ -231,7 +231,11 @@ python -m simulations.run_2d_wall_collision
 
 The driver requires FFmpeg with the H.264 encoder `libx264` on your PATH. It uses 193 nodes per side and kinematic viscosity 0.001. Both panels use the same time step, output times, and signed-vorticity scale. The view shows the upper part of the box. Red and blue show opposite senses of rotation, and the color scale saturates at ±75 to make the weaker vorticity near the wall visible. To repeat the experiment on another grid, use `--nodes 129 --output-dir results/walls-129`. [Side-by-side collision movie](figures/walls/vortex_wall_collision.mp4)
 
-Run `python -m simulations.run_2d_wall_dissipation` to compare viscous energy loss on the 129² and 193² grids. The driver integrates the strain-based dissipation density over the full box and three strips along the upper wall. It uses trapezoidal weights at both edges of each strip and samples every 0.01 time units. The table gives each strip’s share of whole-box dissipation accumulated through time 1.20.
+Run `python -m simulations.run_2d_wall_dissipation` to regenerate both energy figures in `figures/walls/` for the 129² and 193² grids. The driver samples kinetic energy and strain-based dissipation every 0.01 time units, through time 1.20.
+
+##### Near-wall dissipation
+
+The driver integrates the dissipation density over the full box and three strips along the upper wall, with trapezoidal weights at both edges of each strip. The table gives each strip’s share of whole-box dissipation accumulated through time 1.20. In both figures, the dotted lines mark closest approach at $t=0.59$ for no slip and $t=0.71$ for free slip. For each wall condition, the marker gives the saved time when the two cores on the 193² grid have their smallest mean distance from the upper wall. Both grids are shown against those same reference times.
 
 | Grid | Upper wall | Peak advective CFL | L/32 | L/16 | L/8 |
 |---|---|---:|---:|---:|---:|
@@ -242,7 +246,35 @@ Run `python -m simulations.run_2d_wall_dissipation` to compare viscous energy lo
 
 Both wall conditions stayed below the 0.45 advective CFL target at every step on both grids. Neither run needed a shorter step. No slip increased the near-wall share at every width tested. The difference was largest in the narrowest strip, about 6 percentage points on both grids.
 
-For the reference width L/16 on the 193² grid, the no-slip strip dissipates 17.46% of the initial kinetic energy by time 1.20, compared with 13.20% for free slip. The no-slip rate peaks earlier and higher. After about time 0.78, the free-slip strip dissipates energy faster. The 129² grid gives cumulative losses of 17.30% and 13.18%, respectively. [Near-wall dissipation comparison](figures/walls/vortex_wall_dissipation.png)
+The diamonds in the left panel mark the dissipation peaks in the top L/16 strip on the 193² grid. Each bracket runs from the peak time to closest approach and gives the time gap in parentheses. The no-slip rate peaks at $t=0.56$, 0.03 time units before closest approach at $t=0.59$. The free-slip rate peaks at $t=0.57$, 0.14 time units before closest approach at $t=0.71$. The two peaks occur one saved snapshot apart. The no-slip peak is about 2.2 times as high.
+
+The dissipation rate depends on strain throughout the strip. The closest-approach marker uses the positions of the two tracked cores. In the no-slip run, strong wall shear develops during approach and drives the larger dissipation peak. The free-slip wall has zero tangential stress, and strain in the fluid inside the strip still dissipates energy. In that run the strip rate is already declining as the cores reach their minimum wall distance.
+
+By time 1.20 on the 193² grid, the strip dissipates 17.46% of the initial kinetic energy for no slip and 13.20% for free slip. After about time 0.78, the free-slip strip dissipates energy faster. The 129² grid gives cumulative losses of 17.30% and 13.18%, respectively. A kinetic-energy budget for the strip would also include the energy flux across its lower edge.
+
+![Near-wall dissipation for the free-slip and no-slip dipole runs](figures/walls/vortex_wall_dissipation.png)
+
+##### Whole-box kinetic-energy budget
+
+We use the resolved kinetic-energy balance from the [Taylor–Green notebook](Turb_Dissipation_simulation.ipynb), with volume averages replaced by area averages. The dipole evolves without forcing and this balance uses the full velocity field, so there is no mean-shear production term. The walls are impermeable, so the net advective and pressure fluxes vanish. Viscous wall work also vanishes because the velocity is zero on the stationary no-slip wall and the tangential stress is zero on the free-slip walls. The instantaneous and cumulative balances are
+
+$$
+-\frac{\mathrm{d}K}{\mathrm{d}t}=\epsilon(t),
+\qquad K(0)-K(t)=\int_0^t \epsilon(s)\,\mathrm{d}s,
+$$
+
+where the box averages are
+
+$$
+K(t)=\tfrac12\langle u^2+v^2\rangle,
+\qquad \epsilon(t)=\langle 2\nu S:S\rangle.
+$$
+
+Here $S$ is the symmetric part of the velocity gradient. The top panels compare the loss rate estimated by finite differences of $K$ (solid) with the dissipation rate computed from strain (dashed). The middle panels compare the measured energy loss with the time integral of dissipation, computed with the same trapezoidal rule as in the Taylor–Green notebook. The bottom panels show the signed closure residual, accumulated dissipation minus measured loss. Each row is normalized by the initial kinetic energy. Negative residuals mean that the computed dissipation falls short of the measured loss. The residual includes errors from the discrete flow solution, strain estimate, and quadrature.
+
+![Whole-box loss rates, cumulative losses, and signed closure residuals for free slip and no slip on both grids](figures/walls/vortex_wall_energy_budget.png)
+
+By time 1.20 on the 193² grid, the no-slip run loses 81.67% of its initial kinetic energy, compared with 73.61% for free slip. The accumulated viscous dissipation accounts for 81.16% and 73.39% of the initial energy, respectively. Over the full time interval, the largest absolute residual drops from 1.490% to 0.506% of initial energy for no slip and from 0.538% to 0.237% for free slip when the grid is refined from 129² to 193².
 
 ### 3D simulation and energy-budget analysis
 
