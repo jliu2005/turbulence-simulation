@@ -6,13 +6,17 @@ everything to one directory together with a Markdown manifest that lists
 which file came from which simulation, who built it, and how long it took.
 It is the one command to rerun before writing or revising the report.
 
-The five default cases are:
+The six default cases are:
 
 ================  ==========================  ==============================
 Case id           Simulation                  Figures
 ================  ==========================  ==============================
 taylor-green-3d   3D Taylor-Green vortex DNS  budget, closure, terms and
                   + energy-budget pipeline    per-term panels (6 PNGs)
+periodic-2d-      2D periodic turbulence,     the same 6 budget PNGs per
+budget            three viscosities, run to   viscosity, plus one
+                  t = 20 + energy-budget      comparison figure (19 PNGs)
+                  pipeline
 periodic-2d       2D periodic turbulence,     viscosity_comparison.png
                   three viscosities
 cavity            Lid-driven cavity, Re=100   cavity_profiles.png
@@ -22,7 +26,7 @@ wall-dissipation  Vortex-dipole collision     vortex_wall_dissipation.png
                   with two wall conditions    vortex_wall_energy_budget.png
 ================  ==========================  ==============================
 
-A sixth case, ``collision-movie`` (``vortex_wall_collision.mp4``), and the
+A seventh case, ``collision-movie`` (``vortex_wall_collision.mp4``), and the
 GIFs of the cavity and decay runs need encoders that are slow or missing
 on some machines, so they only run when you pass ``--movies``.
 
@@ -73,6 +77,16 @@ TG_DT = 0.02  # time step shared by both presets
 TG_NU = 1 / 400  # kinematic viscosity, i.e. Re = 400
 
 TaylorGreenMode = Literal["auto", "npz", "quick", "full"]
+
+# Energy-budget runs of J. Liu's 2D periodic flow (simulations/run_2d.py):
+# same grid, time step, initial vorticity and viscosities as that driver,
+# but integrated to t = 20 instead of t = 1 so even the least viscous run
+# loses about a third of its energy, and sampled for the budget pipeline.
+P2D_VISCOSITIES = (0.05, 0.01, 0.005)
+P2D_N = 64
+P2D_DT = 0.005
+P2D_T_END = 20.0
+P2D_SNAP_EVERY = 20  # one snapshot per 0.1 time units
 
 
 class CaseSkipped(Exception):
@@ -246,6 +260,99 @@ def case_taylor_green(options: RunOptions) -> list[Path]:
     return sorted(options.output_dir.glob("taylor_green_*.png"))
 
 
+def _run_periodic_2d(nu: float):
+    """Integrate the run_2d.py flow at one viscosity and keep snapshots.
+
+    Returns
+    -------
+    velocity, times, domain_lengths
+        Snapshots of shape ``(nt, 2, N, N)``, their times, and ``(L, L)``.
+    """
+    import numpy as np
+
+    from simulations.run_2d import initial_vorticity
+    from src.ns2d import NavierStokes2D
+
+    solver = NavierStokes2D(N=P2D_N, nu=nu)
+    solver.set_initial_vorticity(initial_vorticity(solver))
+    snapshots = [np.stack(solver.velocity())]
+    times = [0.0]
+    steps = round(P2D_T_END / P2D_DT)
+    for index in range(1, steps + 1):
+        solver.step(P2D_DT)
+        if index % P2D_SNAP_EVERY == 0:
+            snapshots.append(np.stack(solver.velocity()))
+            times.append(index * P2D_DT)
+    return np.stack(snapshots), np.asarray(times), (solver.L, solver.L)
+
+
+def _viscosity_tag(nu: float) -> str:
+    """File-name-safe viscosity label, e.g. 0.005 -> ``nu0p005``."""
+    return "nu" + f"{nu:g}".replace(".", "p")
+
+
+def case_periodic_2d_budget(options: RunOptions) -> list[Path]:
+    """Energy budget of the 2D periodic flow at each of its three viscosities.
+
+    Every viscosity gets the same six budget figures as the Taylor-Green
+    case, prefixed ``periodic_2d_<nu tag>_``. One more figure,
+    ``periodic_2d_budget_comparison.png``, overlays the energy decay and the
+    dissipation rate of all three runs.
+    """
+    import matplotlib.pyplot as plt
+
+    from postprocessing import plot_turbulence_budget
+
+    runs = {}
+    files: list[Path] = []
+    for nu in P2D_VISCOSITIES:
+        velocity, times, domain = _run_periodic_2d(nu)
+        prefix = options.output_dir / f"periodic_2d_{_viscosity_tag(nu)}_"
+        results, _, _ = plot_turbulence_budget(
+            velocity=velocity,
+            nu=nu,
+            times=times,
+            domain_lengths=domain,
+            component_axis=1,
+            show=False,
+            save_prefix=str(prefix),
+        )
+        plt.close("all")
+        runs[nu] = results
+        files += sorted(options.output_dir.glob(f"{prefix.name}*.png"))
+
+    figure, (energy_ax, dissipation_ax, residual_ax) = plt.subplots(
+        1, 3, figsize=(15, 4.5), constrained_layout=True
+    )
+    for nu, results in runs.items():
+        ke0 = results["KE"][0]
+        label = f"ν = {nu:g}"
+        energy_ax.plot(results["times"], results["KE"] / ke0, label=label)
+        dissipation_ax.plot(results["times"], results["dissipation"] / ke0, label=label)
+        residual_ax.plot(
+            results["times"], results["energy_budget_residual"] / ke0, label=label
+        )
+    energy_ax.set(title="Kinetic energy", ylabel="K(t) / K(0)", ylim=(0, 1.05))
+    dissipation_ax.set(title="Dissipation rate", ylabel="ε(t) / K(0)  [1/s]")
+    dissipation_ax.set_yscale("log")
+    residual_ax.set(
+        title="Budget closure error",
+        ylabel="[K(0) − K(t) − ∫ε dt] / K(0)",
+    )
+    for ax in (energy_ax, dissipation_ax, residual_ax):
+        ax.set_xlabel("Time [s]")
+        ax.grid(alpha=0.3)
+        ax.legend()
+    figure.suptitle(
+        f"2D periodic turbulence, {P2D_N} × {P2D_N}: energy budget at three viscosities",
+        fontsize=14,
+    )
+    comparison = options.output_dir / "periodic_2d_budget_comparison.png"
+    figure.savefig(comparison, dpi=150)
+    plt.close(figure)
+    return files + [comparison]
+
+
 def case_periodic_2d(options: RunOptions) -> list[Path]:
     """Run the 2D periodic turbulence case at three viscosities."""
     # run_2d.py predates the --output-dir convention and writes to a fixed
@@ -329,6 +436,27 @@ CASES: tuple[Case, ...] = (
             "taylor_green_dissipation.png",
         ),
         runner=case_taylor_green,
+    ),
+    Case(
+        id="periodic-2d-budget",
+        title="2D periodic turbulence energy budget at three viscosities",
+        owner="J. Liu (budget code by E. Maier)",
+        deliverables=(
+            *(
+                f"periodic_2d_{tag}_{name}.png"
+                for tag in ("nu0p05", "nu0p01", "nu0p005")
+                for name in (
+                    "budget",
+                    "closure",
+                    "terms",
+                    "production",
+                    "transport",
+                    "dissipation",
+                )
+            ),
+            "periodic_2d_budget_comparison.png",
+        ),
+        runner=case_periodic_2d_budget,
     ),
     Case(
         id="periodic-2d",

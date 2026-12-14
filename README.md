@@ -561,11 +561,12 @@ python -m simulations.make_report_figures          # all cases, about a minute
 python -m simulations.make_report_figures --list   # show the cases and their owners
 ```
 
-[`simulations/make_report_figures.py`](simulations/make_report_figures.py) drives all five distinct flow simulations and collects their postprocessing graphs into `figures/report/`, alongside a generated `manifest.md` that maps each file to its simulation, owner, and runtime.
+[`simulations/make_report_figures.py`](simulations/make_report_figures.py) drives all five distinct flow simulations, runs the kinetic-energy budget on every one the pipeline can analyse exactly (the 3D Taylor-Green flow and the 2D periodic flow at three viscosities), and collects their postprocessing graphs into `figures/report/`, alongside a generated `manifest.md` that maps each file to its simulation, owner, and runtime.
 
 | Case id | Simulation | Owner | Figures |
 |---|---|---|---|
 | `taylor-green-3d` | 3D Taylor-Green vortex DNS and kinetic-energy budget | E. Maier | `taylor_green_*.png` (6 panels) |
+| `periodic-2d-budget` | Kinetic-energy budget of the 2D periodic flow at ν = 0.05, 0.01, 0.005 (run to t = 20) | J. Liu (budget: E. Maier) | `periodic_2d_nu<ν>_*.png` (6 panels per viscosity), `periodic_2d_budget_comparison.png` |
 | `periodic-2d` | 2D periodic turbulence at three viscosities | J. Liu | `viscosity_comparison.png` |
 | `cavity` | Lid-driven cavity at Re = 100, validated against Ghia et al. | A. Negron | `cavity_profiles.png` |
 | `wall-decay` | Free-slip viscous decay against the exact solution | A. Negron | `free_slip_decay.png` |
@@ -576,6 +577,7 @@ How it behaves:
 - Each case runs as an isolated, headless subprocess, so one failing simulation cannot stop the others. The script exits nonzero only if a case failed, and every figure or skip is reported in the manifest with the reason.
 - The 3D case analyses the local `taylor_green_dns.npz` snapshots when that file exists — reproducing the committed reference figures exactly — and otherwise runs the quick `N = 32` DNS on the fly. Force a choice with `--taylor-green {npz,quick,full}`.
 - Animations are opt-in: `--movies` adds the cavity and decay GIFs and the collision MP4 (the latter requires `ffmpeg` on PATH; without it the case is reported as skipped).
+- The energy-budget pipeline needs a periodic grid, so the wall-bounded cases (cavity, decay, dipole) do not get its full budget; the dipole case plots its own whole-box closure instead.
 - `--only <case-id,case-id>` reruns a subset; `--verbose` streams each simulation's console output.
 
 `figures/report/` is generated output and git-ignored. Copy the specific figures you cite into `figures/` (or reference the versions already committed there) rather than committing the staging directory.

@@ -10,6 +10,11 @@ uniform, triply periodic Cartesian grid -- the same configuration produced by
 the Taylor-Green vortex DNS in ``Turb_Dissipation_simulation.ipynb``. On a
 non-periodic or stretched mesh every term below is wrong, silently.
 
+Doubly periodic 2D flows (``src.ns2d.NavierStokes2D``) are supported too: pass
+a 4D field ``(nt, 2, nx, ny)`` and it is analysed as a z-independent 3D field
+with ``w = 0``, which gives the exact 2D budget. Walled flows are still out of
+scope.
+
 Call order
 ----------
 Every function can be used on its own, but they consume each other's output in
@@ -126,6 +131,12 @@ def preprocess_data(
         array-like is accepted and converted to ``float64``, which roughly
         doubles the memory of a ``float32`` dump -- see the README's notes on
         large snapshot files.
+
+        A 2D periodic flow is accepted as a 4D array, ``(nt, 2, nx, ny)``
+        (or ``(nt, nx, ny, 2)`` with ``component_axis=-1``), components
+        ``[u, v]``. It is embedded as a 3D field with ``w = 0`` on two
+        identical z planes, so every z-derivative vanishes and each term
+        takes its exact 2D form.
     dt : float, optional
         Time between snapshots [s]. Required if ``times`` is not given.
     times : ndarray, optional
@@ -133,7 +144,8 @@ def preprocess_data(
         for irregularly sampled output. Must be finite and strictly increasing.
     domain_lengths : tuple of float
         Physical domain size ``(Lx, Ly, Lz)`` [m] of the periodic box.
-        Defaults to ``(2*pi, 2*pi, 2*pi)``, the Taylor-Green setup.
+        Defaults to ``(2*pi, 2*pi, 2*pi)``, the Taylor-Green setup. For a 2D
+        field ``(Lx, Ly)`` is enough; ``Lz`` is ignored.
     component_axis : int
         Axis of ``velocity`` holding the three components. It is moved to
         position 1, so the returned array is always ``(nt, 3, nx, ny, nz)``.
@@ -144,24 +156,26 @@ def preprocess_data(
     Returns
     -------
     velocity : ndarray
-        The validated, shape-normalised field as ``(nt, 3, nx, ny, nz)`` float64.
+        The validated, shape-normalised field as ``(nt, 3, nx, ny, nz)`` float64
+        (``nz = 2`` and ``w = 0`` for a 2D input).
     times : ndarray
         Snapshot times, shape ``(nt,)``.
     operators : dict
         Spectral bookkeeping, to be passed to every other function:
 
-        ========= ====================================================
-        ``KX`` …  3D wavenumber arrays, shape ``(nx, ny, nz)``
-        ``K2``    ``KX**2 + KY**2 + KZ**2``
-        ``K2inv`` ``1 / K2`` with the ``k = 0`` mode set to zero
-        ``mask``  bool, True for modes kept by the 2/3 rule
-        ``shape`` ``(nx, ny, nz)``, the physical-space grid
-        ========= ====================================================
+        ========== ====================================================
+        ``KX`` …   3D wavenumber arrays, shape ``(nx, ny, nz)``
+        ``K2``     ``KX**2 + KY**2 + KZ**2``
+        ``K2inv``  ``1 / K2`` with the ``k = 0`` mode set to zero
+        ``mask``   bool, True for modes kept by the 2/3 rule
+        ``shape``  ``(nx, ny, nz)``, the physical-space grid
+        ``planar`` True if the input was a 2D field
+        ========== ====================================================
 
     Raises
     ------
     ValueError
-        If ``velocity`` is not 5D or does not hold three components, if it or
+        If ``velocity`` is not 5D with three components or 4D with two, if it or
         ``times`` contains non-finite values, if ``times`` is not strictly
         increasing or does not match ``nt``, if neither ``dt`` nor ``times`` is
         usable, or if a domain length is not positive.
@@ -177,9 +191,29 @@ def preprocess_data(
 
     velocity = np.asarray(velocity, dtype=float)
 
-    if velocity.ndim != 5:
+    planar = velocity.ndim == 4
+    if planar:
+        # A 2D flow is analysed as a 3D field that does not vary along z and
+        # has w = 0. Two z planes are the fewest the 3D code accepts; every
+        # z-derivative is then exactly zero, so each budget term reduces to its
+        # 2D form and domain means are unchanged.
+        velocity = np.moveaxis(velocity, component_axis, 1)
+        if velocity.shape[1] != 2:
+            raise ValueError(
+                "A 2D field (4D array) needs exactly two velocity components."
+            )
+        nt2, _, nx2, ny2 = velocity.shape
+        embedded = np.zeros((nt2, 3, nx2, ny2, 2))
+        embedded[:, :2] = velocity[..., np.newaxis]
+        velocity = embedded
+        component_axis = 1
+        if len(domain_lengths) == 2:
+            domain_lengths = (*domain_lengths, 1.0)  # Lz has no effect
+    elif velocity.ndim != 5:
         raise ValueError(
-            "velocity must be a 5D array: (nt, 3, nx, ny, nz) or (nt, nx, ny, nz, 3)."
+            "velocity must be a 5D array: (nt, 3, nx, ny, nz) or (nt, nx, ny, nz, 3)"
+            " for a 3D flow, or a 4D array (nt, 2, nx, ny) or (nt, nx, ny, 2)"
+            " for a 2D flow."
         )
 
     velocity = np.moveaxis(velocity, component_axis, 1)
@@ -238,6 +272,7 @@ def preprocess_data(
         "K2inv": K2inv,
         "mask": mask,
         "shape": (nx, ny, nz),
+        "planar": planar,
     }
 
     return velocity, times, operators
@@ -941,8 +976,8 @@ def plot_budget_panels(
     cumulative_dissipation : ndarray
         Trapezoidal integral of ``epsilon`` [m^2/s^2], shape ``(nt,)``.
     grid_shape : tuple of int, optional
-        ``(nx, ny, nz)``, used only for the figure title. Usually
-        ``operators["shape"]``.
+        ``(nx, ny, nz)``, or ``(nx, ny)`` for a 2D flow, used only for the
+        figure title. Usually ``operators["shape"]``.
     show : bool
         If True (default), call ``plt.show()``.
     save_path : str, optional
@@ -1040,8 +1075,8 @@ def plot_budget_panels(
     ax.grid(alpha=0.3)
 
     if grid_shape is not None:
-        nx, ny, nz = grid_shape
-        fig.suptitle(f"Turbulence Budget | Grid: {nx} × {ny} × {nz}", fontsize=15)
+        grid = " × ".join(str(n) for n in grid_shape)
+        fig.suptitle(f"Turbulence Budget | Grid: {grid}", fontsize=15)
 
     if save_path is not None:
         fig.savefig(save_path, dpi=150)
@@ -1086,6 +1121,9 @@ def plot_turbulence_budget(
 
         Alternatively, use component_axis=-1 for:
             (nt, nx, ny, nz, 3)
+
+        A 2D periodic flow may be passed as (nt, 2, nx, ny) or, with
+        component_axis=-1, (nt, nx, ny, 2); see ``preprocess_data``.
 
         Components are ordered [u, v, w]. Integer or float32 input is
         converted to float64 internally, which roughly doubles the memory
@@ -1232,6 +1270,8 @@ def plot_turbulence_budget(
         kinetic_energy, dissipation, times
     )
 
+    shape = operators["shape"]
+    grid_shape = shape[:2] if operators["planar"] else shape  # (nx, ny) for 2D
     budget_fig, budget_axes = plot_budget_panels(
         times,
         production,
@@ -1240,7 +1280,7 @@ def plot_turbulence_budget(
         dissipation,
         kinetic_energy,
         cumulative_dissipation,
-        grid_shape=operators["shape"],
+        grid_shape=grid_shape,
         show=show,
         save_path=f"{save_prefix}budget.png" if save_prefix else None,
     )

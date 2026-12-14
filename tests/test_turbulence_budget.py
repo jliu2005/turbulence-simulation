@@ -366,6 +366,11 @@ def test_dt_and_explicit_times_agree():
 
 def test_rejects_wrong_number_of_dimensions():
     with pytest.raises(ValueError, match="5D array"):
+        plot_turbulence_budget(velocity=np.zeros((4, 8, 8)), nu=1e-3, dt=0.1)
+
+
+def test_rejects_2d_field_without_two_components():
+    with pytest.raises(ValueError, match="two velocity components"):
         plot_turbulence_budget(velocity=np.zeros((4, 8, 8, 8)), nu=1e-3, dt=0.1)
 
 
@@ -655,3 +660,94 @@ def test_plot_budget_panels_is_the_returned_figure(frozen_field):
 
     texts = [t.get_text() for t in fig_manual.findobj(Text)]
     assert any("Grid: 8 × 8 × 8" in t for t in texts)
+
+
+# ---------------------------------------------------------------------------
+# 6. Doubly periodic 2D flows
+# ---------------------------------------------------------------------------
+
+
+def decaying_2d_mode(N, nu, times):
+    """Exact 2D Navier-Stokes solution: one Fourier shell, |k|^2 = 2.
+
+    ``u = sin x cos y``, ``v = -cos x sin y`` is a steady Euler flow, so under
+    viscosity it simply decays as ``exp(-2 nu t)``. Its mean energy is
+    ``K = exp(-4 nu t) / 4`` and its dissipation ``eps = 4 nu K``.
+    """
+    x = np.arange(N) * 2 * np.pi / N
+    X, Y = np.meshgrid(x, x, indexing="ij")
+    decay = np.exp(-2 * nu * np.asarray(times))[:, None, None]
+    u = np.sin(X) * np.cos(Y) * decay
+    v = -np.cos(X) * np.sin(Y) * decay
+    return np.stack([u, v], axis=1)  # (nt, 2, N, N)
+
+
+def test_2d_field_matches_the_exact_decaying_mode():
+    nu = 0.05
+    times = np.linspace(0.0, 4.0, 81)
+    velocity = decaying_2d_mode(16, nu, times)
+
+    results, _, _ = plot_turbulence_budget(
+        velocity=velocity, nu=nu, times=times, show=False
+    )
+
+    exact_ke = 0.25 * np.exp(-4 * nu * times)
+    np.testing.assert_allclose(results["KE"], exact_ke, rtol=1e-12)
+    np.testing.assert_allclose(results["dissipation"], 4 * nu * exact_ke, rtol=1e-12)
+    np.testing.assert_allclose(results["transport_mean"], 0.0, atol=1e-14)
+    # The only closure error left is the trapezoid rule's on eps(t).
+    assert np.abs(results["energy_budget_residual"]).max() / exact_ke[0] < 1e-4
+
+
+def test_2d_field_equals_its_explicit_3d_embedding():
+    times = np.linspace(0.0, 1.0, 5)
+    planar = decaying_2d_mode(16, 0.02, times)
+    planar = planar + 0.1 * np.roll(planar, 3, axis=2)  # break the symmetry
+    embedded = np.zeros((len(times), 3, 16, 16, 4))
+    embedded[:, :2] = planar[..., np.newaxis]
+
+    from_2d, _, _ = plot_turbulence_budget(
+        velocity=np.moveaxis(planar, 1, -1),
+        nu=0.02,
+        times=times,
+        component_axis=-1,
+        show=False,
+    )
+    from_3d, _, _ = plot_turbulence_budget(
+        velocity=embedded, nu=0.02, times=times, show=False
+    )
+    for key in ("KE", "dissipation", "transport_mean", "transport_rms"):
+        np.testing.assert_allclose(from_2d[key], from_3d[key], rtol=1e-10, atol=1e-14)
+
+
+def test_2d_solver_run_closes_the_energy_budget():
+    from src.ns2d import NavierStokes2D
+
+    nu, dt = 0.01, 0.005
+    solver = NavierStokes2D(N=32, nu=nu)
+    X, Y = solver.X, solver.Y
+    solver.set_initial_vorticity(
+        2 * np.sin(X) * np.sin(Y) + 0.6 * np.cos(3 * X + 2 * Y)
+    )
+    snapshots, solver_ke = [], []
+    for step in range(401):
+        if step % 10 == 0:
+            snapshots.append(np.stack(solver.velocity()))
+            solver_ke.append(solver.kinetic_energy())
+        solver.step(dt)
+    times = np.arange(len(snapshots)) * 10 * dt
+
+    results, fig, _ = plot_turbulence_budget(
+        velocity=np.stack(snapshots), nu=nu, times=times, show=False
+    )
+
+    # Same energy as the solver reports, and the budget closes.
+    np.testing.assert_allclose(results["KE"], solver_ke, rtol=1e-10)
+    assert np.all(results["dissipation"] > 0)
+    residual = np.abs(results["energy_budget_residual"]).max()
+    assert residual / results["KE"][0] < 1e-3, residual / results["KE"][0]
+
+    from matplotlib.text import Text
+
+    texts = [t.get_text() for t in fig.findobj(Text)]
+    assert any("Grid: 32 × 32" == t.split("| ")[-1] for t in texts)
