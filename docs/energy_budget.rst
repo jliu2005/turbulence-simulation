@@ -33,7 +33,10 @@ Input contract
      - Detail
    * - Array shape
      - ``(nt, 3, nx, ny, nz)``, or ``(nt, nx, ny, nz, 3)`` with
-       ``component_axis=-1``. Components ordered ``[u, v, w]``.
+       ``component_axis=-1``. Components ordered ``[u, v, w]``. A doubly
+       periodic 2D flow may be passed as ``(nt, 2, nx, ny)`` (or
+       ``(nt, nx, ny, 2)``); it is analysed as a z-independent field with
+       ``w = 0``, which gives the exact 2D budget.
    * - Grid
      - Uniform Cartesian, periodic in all three directions, of physical size
        ``domain_lengths = (Lx, Ly, Lz)``.
